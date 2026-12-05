@@ -13,6 +13,7 @@ import {
   useSendAliasMessage,
 } from "../../queries/alias";
 import { useChatUiStore } from "../../stores/chatUiStore";
+import { useWindowActive } from "../../hooks/useWindowActive";
 import { avatarColor, formatWalletAddress, initials } from "../../lib/format";
 import { MessageBubble } from "./MessageBubble";
 import "./chat.css";
@@ -51,6 +52,8 @@ export function ChatWindow() {
   const acceptIncomingInvite = useAcceptIncomingInvite();
   const declineIncomingInvite = useDeclineIncomingInvite();
 
+  const windowActive = useWindowActive();
+
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -58,7 +61,7 @@ export function ChatWindow() {
 
   useEffect(() => {
     if (selectedWallet) {
-      markAsRead.mutate(selectedWallet);
+      if (windowActive) markAsRead.mutate(selectedWallet);
       // Opening a conversation is exactly when staleness is most visible —
       // don't make the user wait out the rest of the 8s background poll
       // interval (or reach for the heavier "Force resync" in Settings) just
@@ -76,26 +79,34 @@ export function ChatWindow() {
   // re-entered. Re-running `markAsRead` whenever the message list itself
   // changes (not just on open) covers that case too — cheap and idempotent,
   // `mark_as_read`'s SQL only touches rows that are still unread.
+  //
+  // **Gated on `windowActive` (2026-12-05)**: without it, the same re-run
+  // also fired while the window was hidden to tray / minimized / behind
+  // another app, so a message arriving in the open conversation was marked
+  // read the instant the background poll refetched it — the Dock/taskbar
+  // badge never got a non-zero count for it. `windowActive` in the deps
+  // means returning to the window marks whatever arrived meanwhile.
   useEffect(() => {
-    if (selectedWallet && messages.length > 0) {
+    if (windowActive && selectedWallet && messages.length > 0) {
       markAsRead.mutate(selectedWallet);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedWallet, messages.length]);
+  }, [selectedWallet, messages.length, windowActive]);
 
   useEffect(() => {
-    if (selectedAliasContactId) markAliasAsRead.mutate(selectedAliasContactId);
+    if (windowActive && selectedAliasContactId) markAliasAsRead.mutate(selectedAliasContactId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAliasContactId]);
 
   // Same fix as the wallet-DM effect above, same reason: mark-as-read only
   // used to fire on open, not on new messages arriving while already open.
+  // Same `windowActive` gate too.
   useEffect(() => {
-    if (selectedAliasContactId && aliasMessages.length > 0) {
+    if (windowActive && selectedAliasContactId && aliasMessages.length > 0) {
       markAliasAsRead.mutate(selectedAliasContactId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedAliasContactId, aliasMessages.length]);
+  }, [selectedAliasContactId, aliasMessages.length, windowActive]);
 
   async function handleSend() {
     if (!draft.trim()) return;
